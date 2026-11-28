@@ -299,7 +299,7 @@ namespace LobbyImprovements.Patches
             RoleDisplay entry = null;
             bool usingDevDisplay = false;
 
-            if(!string.IsNullOrWhiteSpace(selectedPrefix) && PluginLoader.validRoles.TryGetValue(selectedPrefix, out var selectedContextMap)){
+            if(!string.IsNullOrWhiteSpace(selectedPrefix) && playerPrefixes.Contains(selectedPrefix) && PluginLoader.validRoles.TryGetValue(selectedPrefix, out var selectedContextMap)){
                 entry = GetContextEntry(selectedContextMap, contextKey);
             }
 
