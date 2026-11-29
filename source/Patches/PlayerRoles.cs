@@ -320,7 +320,7 @@ namespace LobbyImprovements.Patches
             string prefix = (usingDevDisplay ? entry.devPrefix : entry.prefix) ?? "";
             string suffix = (usingDevDisplay ? entry.devSuffix : entry.suffix) ?? "";
 
-            return string.IsNullOrWhiteSpace(prefix) && string.IsNullOrWhiteSpace(suffix) ? null : $"{prefix}{Regex.Replace(playerAvatar.playerName ?? "", "<.*?>", string.Empty)}{suffix}";
+            return string.IsNullOrWhiteSpace(prefix) && string.IsNullOrWhiteSpace(suffix) ? null : $"{prefix}{(playerAvatar.playerName ?? "").Replace("\\", "\\\u200B").Replace("<", "<\u200B")}{suffix}";
         }
 
         private static RoleDisplay GetContextEntry(Dictionary<string, RoleDisplay> contextMap, string contextKey){
