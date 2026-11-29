@@ -11,7 +11,6 @@ using Platforms;
 using Platforms.Steam;
 using Steamworks;
 using Steamworks.Data;
-using TMPro;
 using UnityEngine;
 using UnityEngine.Networking;
 
@@ -20,9 +19,6 @@ namespace LobbyImprovements.Patches
     public class RoleDisplay {
         public string prefix { get; set; } = "";
         public string suffix { get; set; } = "";
-
-        public string devPrefix { get; set; } = "";
-        public string devSuffix { get; set; } = "";
     }
 
     public class PlayerRolesResponse {
@@ -31,7 +27,7 @@ namespace LobbyImprovements.Patches
     }
 
     [HarmonyPatch]
-    public class PlayerRoles_SteamManager {
+    public class PlayerRoles {
         internal static string playerRolesProperty = "playerNamePrefix"; // Photon property name used for syncing the player's selected role
         #if DEBUG
         private static string playerRolesUrl = "http://1a3.localhost/api/games/repo/mods/lobbyimprovements/player-roles.json"; // API to fetch the player roles from
@@ -42,6 +38,15 @@ namespace LobbyImprovements.Patches
         private static bool fetchedLocalPlayer;
         public static List<string> localRoles = new(); // Prefixes for Local Player
         public static Dictionary<string, List<string>> playerRoles = new(); // Prefixes for Other Players
+
+        private static Callbacks callbacks;
+
+        internal static string TagSelected {
+            get {
+                string _value = PluginLoader.playerRoleSelected?.Value;
+                return string.IsNullOrEmpty(_value) || _value == "none" ? "" : _value;
+            }
+        }
 
         private static IEnumerator GetPlayerRoles(string[] steamIds, string logType){
             steamIds = steamIds.Where(x => Regex.IsMatch(x, "^76[0-9]{15}$")).OrderBy(x => x).ToArray();
@@ -69,7 +74,7 @@ namespace LobbyImprovements.Patches
                                 rolesDisplayChanged = true;
                             }else{
                                 foreach(var ctx in kvp.Value){
-                                    if(existing.TryGetValue(ctx.Key, out var existingDisplay) && existingDisplay.prefix == ctx.Value.prefix && existingDisplay.suffix == ctx.Value.suffix && existingDisplay.devPrefix == ctx.Value.devPrefix && existingDisplay.devSuffix == ctx.Value.devSuffix) continue;
+                                    if(existing.TryGetValue(ctx.Key, out var existingDisplay) && existingDisplay.prefix == ctx.Value.prefix && existingDisplay.suffix == ctx.Value.suffix) continue;
                                     rolesDisplayChanged = true;
                                     break;
                                 }
@@ -78,11 +83,7 @@ namespace LobbyImprovements.Patches
                         PluginLoader.validRoles[kvp.Key] = kvp.Value;
                     }
 
-                    if(rolesDisplayChanged && GameDirector.instance){
-                        foreach(PlayerAvatar player in GameDirector.instance.PlayerList){
-                            WorldSpaceUIParent_UpdatePlayerName(player);
-                        }
-                    }
+                    if(rolesDisplayChanged) PlayerDisplayName.Refresh();
 
                     foreach(string steamId in steamIds){
                         if(steamId == localSteamId){
@@ -118,26 +119,14 @@ namespace LobbyImprovements.Patches
 
             if(includesLocalPlayer){
                 fetchedLocalPlayer = true;
-                PluginLoader.playerRoleSelected = PluginLoader.StaticConfig.Bind("Name Prefix", "Selected", "none", new ConfigDescription("Which role would you like to use?", acceptableValueList));
-                PluginLoader.playerRoleSelected.SettingChanged += (sender, args) => {
-                    WorldSpaceUIParent_UpdatePlayerName(PlayerAvatar.instance);
-                    if(GameManager.Multiplayer()){
-                        PlayerRoles_SemiFunc.PhotonSetCustomProperty(PhotonNetwork.LocalPlayer, playerRolesProperty, PluginLoader.playerRoleSelected?.Value);
-                    }
-                };
-            }
-        }
+                TagConfigBind(acceptableValueList);
 
-        public static void WorldSpaceUIParent_UpdatePlayerName(PlayerAvatar _player){
-            if(_player?.worldSpaceUIPlayerName){
-                string prefix = PlayerRoles_SemiFunc.GetPrefixStringForPlayer(_player, "avatar_nametag");
-                if(!string.IsNullOrWhiteSpace(prefix)){
-                    _player.worldSpaceUIPlayerName.text.richText = true;
-                    _player.worldSpaceUIPlayerName.text.text = prefix;
-                }else{
-                    _player.worldSpaceUIPlayerName.text.richText = false;
-                    _player.worldSpaceUIPlayerName.text.text = _player.playerName;
+                if(acceptableValueList != null && !string.IsNullOrEmpty(TagSelected) && !TagsAvailable().Contains(TagSelected)){
+                    TagSelect("");
                 }
+
+                TagPropertySet();
+                PlayerDisplayName.Refresh();
             }
         }
 
@@ -146,6 +135,9 @@ namespace LobbyImprovements.Patches
         [HarmonyPostfix]
         [HarmonyWrapSafe]
         private static void SteamManager_Awake(PlatformManager __instance) {
+            PlayerDisplayName.Register("LobbyImprovements.PlayerRoles", TagApply);
+            CallbacksRegister();
+
             if(SteamClient.IsValid && !fetchedLocalPlayer){
                 __instance.StartCoroutine(GetPlayerRoles([SteamClient.SteamId.ToString()], "self_init"));
             }
@@ -194,153 +186,107 @@ namespace LobbyImprovements.Patches
         [HarmonyPostfix]
         [HarmonyWrapSafe]
         private static void PlayerAvatar_Awake(PlayerAvatar __instance){
-            if(SemiFunc.IsMultiplayer() && __instance.isLocal){
-                PlayerRoles_SemiFunc.PhotonSetCustomProperty(PhotonNetwork.LocalPlayer, playerRolesProperty, PluginLoader.playerRoleSelected?.Value);
-            }
+            if(SemiFunc.IsMultiplayer() && __instance.isLocal) TagPropertySet();
         }
 
-        // Lobby Menu Player List
-        [HarmonyPatch(typeof(MenuPageLobby), "Update")]
-        [HarmonyPostfix]
-        [HarmonyWrapSafe]
-        private static void MenuPageLobby_Update(MenuPageLobby __instance){
-            foreach(GameObject listObject in __instance.listObjects){
-                MenuPlayerListed menuPlayerListed = listObject.GetComponent<MenuPlayerListed>();
-                PlayerAvatar playerAvatar = menuPlayerListed.playerAvatar;
-                if(!playerAvatar) continue;
+        internal static void TagConfigBind(AcceptableValueList<string> _acceptableValues = null){
+            if(PluginLoader.playerRoleSelected != null) return;
 
-                TextMeshProUGUI playerName = menuPlayerListed.playerName;
-                string prefix = PlayerRoles_SemiFunc.GetPrefixStringForPlayer(playerAvatar, "menu_page_lobby");
-                if(!string.IsNullOrWhiteSpace(prefix)){
-                    playerName.richText = true;
-                    playerName.text = prefix;
-                }else{
-                    playerName.richText = false;
-                    playerName.text = playerAvatar.playerName;
-                }
-            }
+            PluginLoader.playerRoleSelected = PluginLoader.StaticConfig.Bind("Name Prefix", "Selected", "none", new ConfigDescription("Which role would you like to use?", _acceptableValues));
+            PluginLoader.playerRoleSelected.SettingChanged += (sender, args) => {
+                TagPropertySet();
+                PlayerDisplayName.Refresh();
+            };
         }
 
-        // Pause Menu Player List
-        private static IEnumerator DelayedUpdatePauseMenuSliders(MenuPageEsc __instance){
-            yield return null;
+        internal static void CallbacksRegister(){
+            if(callbacks != null) return;
 
-            foreach(MenuSliderPlayerMicGain gameObject in __instance.playerMicGainSliders.Values){
-                PlayerAvatar playerAvatar = gameObject.playerAvatar;
-                if(!playerAvatar) continue;
-
-                TextMeshProUGUI playerName = gameObject.menuSlider.elementNameText;
-                string prefix = PlayerRoles_SemiFunc.GetPrefixStringForPlayer(playerAvatar, "menu_page_esc");
-                if(!string.IsNullOrWhiteSpace(prefix)){
-                    playerName.richText = true;
-                    playerName.text = prefix;
-                }else{
-                    playerName.richText = false;
-                    playerName.text = playerAvatar.playerName;
-                }
-            }
+            callbacks = new Callbacks();
+            PhotonNetwork.AddCallbackTarget(callbacks);
         }
 
-        [HarmonyPatch(typeof(MenuPageEsc), "PlayerGainSlidersUpdate")]
-        [HarmonyPostfix]
-        [HarmonyWrapSafe]
-        private static void MenuPageEsc_PlayerGainSlidersUpdate(MenuPageEsc __instance){
-            __instance.StartCoroutine(DelayedUpdatePauseMenuSliders(__instance));
-        }
-
-        // In-Game Player Name
-        [HarmonyPatch(typeof(WorldSpaceUIParent), "PlayerName")]
-        [HarmonyPostfix]
-        [HarmonyWrapSafe]
-        private static void WorldSpaceUIParent_PlayerName(PlayerAvatar _player){
-            WorldSpaceUIParent_UpdatePlayerName(_player);
-        }
-
-        [HarmonyPatch(typeof(MonoBehaviourPunCallbacks), "OnPlayerPropertiesUpdate")]
-        [HarmonyPostfix]
-        [HarmonyWrapSafe]
-        private static void OnPlayerPropertiesUpdate(Player targetPlayer, ExitGames.Client.Photon.Hashtable changedProps){
-            if(changedProps.ContainsKey(playerRolesProperty)){
-                foreach(PlayerAvatar playerAvatar in GameDirector.instance.PlayerList){
-                    if(playerAvatar.photonView.Owner != targetPlayer) continue;
-                    WorldSpaceUIParent_UpdatePlayerName(playerAvatar);
-                    break;
-                }
-            }
-        }
-    }
-
-    public class PlayerRoles_SemiFunc {
         public static List<string> GetPrefixDataForSteamId(string steamId){
             if(steamId == SteamClient.SteamId.ToString()){
-                return PlayerRoles_SteamManager.localRoles;
+                return localRoles;
             }
 
-            if(PlayerRoles_SteamManager.playerRoles.TryGetValue(steamId, out List<string> prefixes)){
+            if(playerRoles.TryGetValue(steamId, out List<string> prefixes)){
                 return prefixes;
             }
 
             return [];
         }
 
-        public static string GetPrefixStringForPlayer(PlayerAvatar playerAvatar, string contextKey){
-            if(!playerAvatar) return null;
+        internal static List<string> TagsAvailable(){
+            if(!SteamClient.IsValid) return new List<string>();
 
-            string selectedPrefix = null;
-            if(playerAvatar.isLocal){
-                selectedPrefix = PluginLoader.playerRoleSelected?.Value;
-            }else if (playerAvatar.photonView.Owner.CustomProperties.ContainsKey(PlayerRoles_SteamManager.playerRolesProperty)){
-                selectedPrefix = (string)playerAvatar.photonView.Owner.CustomProperties[PlayerRoles_SteamManager.playerRolesProperty];
-            }
-
-            List<string> playerPrefixes = GetPrefixDataForSteamId(playerAvatar.steamID);
-            bool isDevViewing = PluginLoader.modDevSteamIDs.Contains(SteamClient.SteamId.ToString());
-
-            RoleDisplay entry = null;
-            bool usingDevDisplay = false;
-
-            if(!string.IsNullOrWhiteSpace(selectedPrefix) && playerPrefixes.Contains(selectedPrefix) && PluginLoader.validRoles.TryGetValue(selectedPrefix, out var selectedContextMap)){
-                entry = GetContextEntry(selectedContextMap, contextKey);
-            }
-
-            // Dev fallback: use first role whose context entry has devPrefix/devSuffix defined
-            if(entry == null && isDevViewing && playerPrefixes.Count > 0){
-                foreach(string role in playerPrefixes){
-                    RoleDisplay candidate = GetContextEntry(PluginLoader.validRoles[role], contextKey);
-                    if(candidate != null && (!string.IsNullOrEmpty(candidate.devPrefix) || !string.IsNullOrEmpty(candidate.devSuffix))){
-                        entry = candidate;
-                        usingDevDisplay = true;
-                        break;
-                    }
-                }
-            }
-
-            if(entry == null) return null;
-
-            string prefix = (usingDevDisplay ? entry.devPrefix : entry.prefix) ?? "";
-            string suffix = (usingDevDisplay ? entry.devSuffix : entry.suffix) ?? "";
-
-            return string.IsNullOrWhiteSpace(prefix) && string.IsNullOrWhiteSpace(suffix) ? null : $"{prefix}{(playerAvatar.playerName ?? "").Replace("\\", "\\\u200B").Replace("<", "<\u200B")}{suffix}";
+            return GetPrefixDataForSteamId(SteamClient.SteamId.ToString()).Where(x => PluginLoader.validRoles.TryGetValue(x, out var _display) && _display != null).ToList();
         }
 
-        private static RoleDisplay GetContextEntry(Dictionary<string, RoleDisplay> contextMap, string contextKey){
-            if(contextMap.TryGetValue(contextKey, out var entry) && (!string.IsNullOrEmpty(entry.prefix) || !string.IsNullOrEmpty(entry.suffix))){
-                return entry;
+        internal static void TagSelect(string _tag){
+            TagConfigBind();
+
+            string _value = string.IsNullOrEmpty(_tag) ? "none" : _tag;
+            if(PluginLoader.playerRoleSelected.Value == _value){
+                TagPropertySet();
+                PlayerDisplayName.Refresh();
+                return;
             }
-            if(contextMap.TryGetValue("default", out var defaultEntry) && (!string.IsNullOrEmpty(defaultEntry.prefix) || !string.IsNullOrEmpty(defaultEntry.suffix))){
-                return defaultEntry;
-            }
-            return null;
+
+            PluginLoader.playerRoleSelected.Value = _value; // SettingChanged sets the property and refreshes
         }
 
-        public static void PhotonSetCustomProperty(Player photonPlayer, object key, object value){
-            var currentProps = PhotonNetwork.LocalPlayer.CustomProperties;
-            var updatedProps = new ExitGames.Client.Photon.Hashtable();
-            foreach(DictionaryEntry entry in currentProps){
-                updatedProps[entry.Key] = entry.Value;
+        internal static void TagPropertySet(){
+            if(PhotonNetwork.LocalPlayer == null) return;
+
+            PhotonNetwork.LocalPlayer.SetCustomProperties(new ExitGames.Client.Photon.Hashtable{{playerRolesProperty, string.IsNullOrEmpty(TagSelected) ? null : TagSelected}});
+        }
+
+        static string TagSelectedGet(PlayerAvatar _player){
+            if(_player.isLocal) return TagSelected;
+            if(!_player.photonView || _player.photonView.Owner == null) return null;
+
+            return _player.photonView.Owner.CustomProperties[playerRolesProperty] as string;
+        }
+
+        static string TagContextKey(PlayerDisplayName.Context _context){
+            return _context switch {
+                PlayerDisplayName.Context.Nametag => "avatar_nametag",
+                PlayerDisplayName.Context.Lobby => "menu_page_lobby",
+                PlayerDisplayName.Context.Spectate => "menu_spectate",
+                PlayerDisplayName.Context.PauseMenu => "menu_page_esc",
+                PlayerDisplayName.Context.ArenaWinner => "arena_winner",
+                _ => "default",
+            };
+        }
+
+        public static void TagApply(PlayerAvatar _player, PlayerDisplayName.Context _context, ref string _prefix, ref string _suffix){
+            if(!_player) return;
+
+            string _selected = TagSelectedGet(_player);
+            if(string.IsNullOrEmpty(_selected) || !GetPrefixDataForSteamId(_player.steamID).Contains(_selected) || !PluginLoader.validRoles.TryGetValue(_selected, out var _tag) || _tag == null) return;
+
+            if(!_tag.TryGetValue(TagContextKey(_context), out var _display) || !TagDisplayValid(_display)) _tag.TryGetValue("default", out _display);
+            if(!TagDisplayValid(_display)) return;
+
+            _prefix = _display.prefix ?? "";
+            _suffix = _display.suffix ?? "";
+        }
+
+        static bool TagDisplayValid(RoleDisplay _display){
+            return _display != null && (!string.IsNullOrEmpty(_display.prefix) || !string.IsNullOrEmpty(_display.suffix));
+        }
+
+        class Callbacks : IInRoomCallbacks {
+            public void OnPlayerPropertiesUpdate(Player _targetPlayer, ExitGames.Client.Photon.Hashtable _changedProps){
+                if(_changedProps.ContainsKey(playerRolesProperty)) PlayerDisplayName.Refresh();
             }
-            updatedProps[key] = value;
-            photonPlayer.SetCustomProperties(updatedProps);
+
+            public void OnPlayerEnteredRoom(Player _newPlayer){ }
+            public void OnPlayerLeftRoom(Player _otherPlayer){ }
+            public void OnRoomPropertiesUpdate(ExitGames.Client.Photon.Hashtable _propertiesThatChanged){ }
+            public void OnMasterClientSwitched(Player _newMasterClient){ }
         }
     }
 }

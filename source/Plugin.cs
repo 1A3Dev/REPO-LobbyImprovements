@@ -5,7 +5,6 @@ using BepInEx.Configuration;
 using BepInEx.Logging;
 using HarmonyLib;
 using LobbyImprovements.Patches;
-using Photon.Pun;
 using UnityEngine;
 
 namespace LobbyImprovements
@@ -14,11 +13,6 @@ namespace LobbyImprovements
     [BepInDependency("nickklmao.menulib", BepInDependency.DependencyFlags.SoftDependency)]
     internal class PluginLoader : BaseUnityPlugin
     {
-        internal static List<string> modDevSteamIDs = [
-            "76561198286895332", // 1A3
-            "76561199523762804" // 1A3Test
-        ];
-        
         internal static Dictionary<string, Dictionary<string, RoleDisplay>> validRoles = new();
         
         internal static readonly Harmony harmony = new Harmony(MyPluginInfo.PLUGIN_GUID);
@@ -133,19 +127,11 @@ namespace LobbyImprovements
             
             #region Player Roles
             try{
-                harmony.PatchAll(typeof(PlayerRoles_SteamManager));
+                harmony.PatchAll(typeof(PlayerRoles));
             }catch(Exception e){
                 StaticLogger.LogError("PlayerRoles Patch Failed: " + e);
 
-                if(playerRoleSelected == null){
-                    playerRoleSelected = StaticConfig.Bind("Name Prefix", "Selected", "none", new ConfigDescription("Which role would you like to use?"));
-                    playerRoleSelected.SettingChanged += (sender, args) => {
-                        PlayerRoles_SteamManager.WorldSpaceUIParent_UpdatePlayerName(PlayerAvatar.instance);
-                        if(GameManager.Multiplayer()){
-                            PlayerRoles_SemiFunc.PhotonSetCustomProperty(PhotonNetwork.LocalPlayer, PlayerRoles_SteamManager.playerRolesProperty, playerRoleSelected.Value);
-                        }
-                    };
-                }
+                PlayerRoles.TagConfigBind();
             }
             #endregion
 

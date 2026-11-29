@@ -74,16 +74,6 @@ namespace LobbyImprovements.Patches
             ));
         }
         
-        // [HarmonyPatch(typeof(SteamManager), "Awake")]
-        // [HarmonyPostfix]
-        // [HarmonyWrapSafe]
-        // private static void SteamManager_Awake(SteamManager __instance){
-        //     if(!__instance.developerMode && PluginLoader.modDevSteamIDs.Contains(SteamClient.SteamId.ToString())){
-        //         __instance.developerMode = true;
-        //         Debug.Log($"DEVELOPER MODE: {SteamClient.Name.ToUpper()} (MODDED)");
-        //     }
-        // }
-        
         [HarmonyPatch(typeof(SemiFunc), "DebugTester")]
         [HarmonyPostfix]
         [HarmonyWrapSafe]
