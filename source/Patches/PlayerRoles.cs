@@ -283,6 +283,18 @@ namespace LobbyImprovements.Patches
             return [];
         }
 
+        public static string Escape(string _text){
+            return (_text ?? "")
+                .Replace("\\", "\\\u200B")
+                .Replace("<", "<\u200B")
+                .Replace("\r\n", " ")
+                .Replace("\r", " ")
+                .Replace("\n", " ")
+                .Replace("\v", " ")
+                .Replace("\u2028", " ")
+                .Replace("\u2029", " ");
+        }
+
         public static string GetPrefixStringForPlayer(PlayerAvatar playerAvatar, string contextKey){
             if(!playerAvatar) return null;
 
@@ -320,7 +332,7 @@ namespace LobbyImprovements.Patches
             string prefix = (usingDevDisplay ? entry.devPrefix : entry.prefix) ?? "";
             string suffix = (usingDevDisplay ? entry.devSuffix : entry.suffix) ?? "";
 
-            return string.IsNullOrWhiteSpace(prefix) && string.IsNullOrWhiteSpace(suffix) ? null : $"{prefix}{(playerAvatar.playerName ?? "").Replace("\\", "\\\u200B").Replace("<", "<\u200B")}{suffix}";
+            return string.IsNullOrWhiteSpace(prefix) && string.IsNullOrWhiteSpace(suffix) ? null : $"{prefix}{Escape(playerAvatar.playerName)}{suffix}";
         }
 
         private static RoleDisplay GetContextEntry(Dictionary<string, RoleDisplay> contextMap, string contextKey){
